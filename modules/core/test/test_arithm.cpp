@@ -1946,9 +1946,8 @@ TEST_P(ArithmMixedTest, accuracy)
             mask = cvtest::randomMat(rng, size, CV_8UC1, 0, 2, true);
         }
 
-        dst0 = cvtest::randomMat(rng, size, dstType, minval, maxval, false);
         dst = cvtest::randomMat(rng, size, dstType, minval, maxval, true);
-        cvtest::copy(dst, dst0);
+        cvtest::copy(dst, dst0);   // creates a continuous dst0 holding dst's initial content
 
         op->generateScalars(dstDepth, rng);
 
@@ -3297,6 +3296,30 @@ TEST(Core_Norm, NORM_L2SQR_16SC4_large)
     Mat src(3, sizes, CV_16SC4, Scalar::all(16384));
     const double expected = static_cast<double>(src.total()) * src.channels() * 16384.0 * 16384.0;
     EXPECT_EQ(expected, cv::norm(src, NORM_L2SQR));
+}
+
+TEST(Core_Norm, NORM_L2SQR_16S_min_value)
+{
+    // (-32768)^2 + (-32768)^2 does not fit into int32
+    for (int cn = 1; cn <= 4; cn++)
+    {
+        Mat src(4, 64, CV_16SC(cn), Scalar::all(SHRT_MIN));
+        const double expected = static_cast<double>(src.total()) * cn * 32768.0 * 32768.0;
+        EXPECT_EQ(expected, cv::norm(src, NORM_L2SQR)) << "cn=" << cn;
+        EXPECT_EQ(std::sqrt(expected), cv::norm(src, NORM_L2)) << "cn=" << cn;
+    }
+}
+
+TEST(Core_Norm, NORM_L2SQR_32S_min_value)
+{
+    // INT_MIN^2 + INT_MIN^2 does not fit into int64
+    for (int cn = 1; cn <= 4; cn++)
+    {
+        Mat src(4, 64, CV_32SC(cn), Scalar::all(INT_MIN));
+        const double expected = static_cast<double>(src.total()) * cn * 2147483648.0 * 2147483648.0;
+        EXPECT_EQ(expected, cv::norm(src, NORM_L2SQR)) << "cn=" << cn;
+        EXPECT_EQ(std::sqrt(expected), cv::norm(src, NORM_L2)) << "cn=" << cn;
+    }
 }
 
 // sum and mean on the fp8 depths, compared with the same values in CV_32F
