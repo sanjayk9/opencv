@@ -3110,6 +3110,31 @@ TEST(Core_MinMaxIdx, MatND)
     EXPECT_EQ(1, maxIdx[2]);
 }
 
+TEST(Core_MinMaxIdx, Mat1D_second_index)
+{
+    const int sz = 5;
+    Mat src(1, &sz, CV_32FC1, Scalar(0));
+    src.at<float>(1) = -4.f;
+    src.at<float>(3) = 9.f;
+
+    int minIdx[2] = {77, 77}, maxIdx[2] = {77, 77};
+    cv::minMaxIdx(src, NULL, NULL, minIdx, maxIdx);
+    EXPECT_EQ(1, minIdx[0]); EXPECT_EQ(0, minIdx[1]);
+    EXPECT_EQ(3, maxIdx[0]); EXPECT_EQ(0, maxIdx[1]);
+
+    Mat mask(1, &sz, CV_8UC1, Scalar(0));
+    Point minLoc, maxLoc;
+    cv::minMaxLoc(src, NULL, NULL, &minLoc, &maxLoc, mask);
+    EXPECT_EQ(Point(-1, -1), minLoc);
+    EXPECT_EQ(Point(-1, -1), maxLoc);
+
+    UMat usrc = src.getUMat(ACCESS_READ);
+    int uminIdx[2] = {77, 77}, umaxIdx[2] = {77, 77};
+    cv::minMaxIdx(usrc, NULL, NULL, uminIdx, umaxIdx);
+    EXPECT_EQ(1, uminIdx[0]); EXPECT_EQ(0, uminIdx[1]);
+    EXPECT_EQ(3, umaxIdx[0]); EXPECT_EQ(0, umaxIdx[1]);
+}
+
 TEST(Core_Set, regression_11044)
 {
     Mat testFloat(Size(3, 3), CV_32FC1);
@@ -5502,4 +5527,15 @@ INSTANTIATE_TEST_CASE_P(/**/, Core_CompareBool_nonCanonical,
 INSTANTIATE_TEST_CASE_P(/**/, Core_CompareBool_scalarAgreement,
     testing::Values(CMP_EQ, CMP_NE, CMP_GT, CMP_GE, CMP_LT, CMP_LE));
 
+TEST(SanityTest, MinMat) {
+  cv::Mat1b a(2, 2, uchar{10});
+  cv::Mat1b b(2, 2, uchar{20});
+  cv::Mat dst;
+  cv::min(a, b, dst);
+  EXPECT_EQ(dst.at<uchar>(0, 0), 10);
+
+  cv::Mat roi_dst(4, 4, CV_8UC1, cv::Scalar(0));
+  cv::min(cv::Mat(a), cv::Mat(b), roi_dst(cv::Rect(0, 0, 2, 2)));
+  EXPECT_EQ(roi_dst.at<uchar>(0, 0), 10);
+}
 }} // namespace
