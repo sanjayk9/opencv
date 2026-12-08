@@ -154,6 +154,12 @@ CV_EXPORTS void* allocSingletonNewBuffer(size_t size);
 template <typename T> inline
 T* allocSingletonNew() { return new(allocSingletonNewBuffer(sizeof(T))) T(); }
 
+namespace hal {
+//! True when cv::hal::gemm32fPacked and gemm32fBatch run on the Arm SME units of this CPU; dnn uses it to pick
+//! between them and MLAS.
+CV_EXPORTS bool gemm32fUsesSME();
+}
+
 } // namespace
 
 #if 1 // TODO: Remove in OpenCV 4.x
@@ -189,9 +195,6 @@ T* allocSingletonNew() { return new(allocSingletonNewBuffer(sizeof(T))) T(); }
 #define OPENCV_IPP_REDUCE_SIZE 1
 
 // Temporary disabled named IPP region. Accuracy
-#define IPP_DISABLE_PYRAMIDS_UP         1 // Different results
-#define IPP_DISABLE_PYRAMIDS_DOWN       1 // Different results
-#define IPP_DISABLE_PYRAMIDS_BUILD      1 // Different results
 #define IPP_DISABLE_REMAP               1 // Different results
 #define IPP_DISABLE_HOUGH               1 // improper integration/results
 #define IPP_DISABLE_FILTER2D_BIG_MASK   1 // different results on masks > 7x7

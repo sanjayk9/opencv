@@ -1255,7 +1255,35 @@ TEST(Core_Reduce, int32_accumulator_does_not_overflow)
     }
 }
 
-// CV_8S reduces through an int accumulator, like CV_8U; check the signed extremes survive it.
+TEST(Core_Reduce, wide_sum_of_8bit_input)
+{
+    for (int value : {255, -128})
+    {
+        const int depth = value > 0 ? CV_8U : CV_8S;
+        const int limit = value > 0 ? INT_MAX / value : INT_MIN / value;
+        const cv::Mat row(1, limit + 1, depth, cv::Scalar(value));
+        for (int n : {limit, limit + 1})
+        {
+            const double expected = static_cast<double>(n) * value;
+            for (int dim : {0, 1})
+            {
+                SCOPED_TRACE(cv::format("value=%d n=%d dim=%d", value, n, dim));
+                const cv::Mat src = row.colRange(0, n).reshape(1, dim == 0 ? n : 1);
+                cv::Mat dst;
+                cv::reduce(src, dst, dim, cv::REDUCE_SUM, CV_64F);
+                EXPECT_EQ(expected, dst.at<double>(0, 0));
+                cv::reduce(src, dst, dim, cv::REDUCE_SUM, CV_32F);
+                EXPECT_EQ(static_cast<float>(expected), dst.at<float>(0, 0));
+                if (n > limit)
+                {
+                    cv::reduce(src, dst, dim, cv::REDUCE_AVG, CV_32F);
+                    EXPECT_EQ(static_cast<float>(value), dst.at<float>(0, 0));
+                }
+            }
+        }
+    }
+}
+
 TEST(Core_Reduce, int8_signed_extremes)
 {
     for (int dim = 0; dim <= 1; dim++)
@@ -1500,6 +1528,12 @@ TEST(Core_Mat, copyToConvertTo_Empty)
     ASSERT_EQ(A.type(), B.type());
     A.convertTo(C, CV_32SC2);
     ASSERT_EQ(C.type(), CV_32SC2);
+    cv::Mat D;
+    A.convertTo(D, -1);
+    ASSERT_EQ(D.type(), A.type());
+    cv::Mat_<cv::Vec2f> E;
+    A.convertTo(E, -1);
+    ASSERT_EQ(E.type(), CV_32FC2);
 }
 
 // Regression test for https://github.com/opencv/opencv/issues/28343
@@ -1699,6 +1733,70 @@ TEST(Core_SVD, orthogonality)
         SVD::compute(mat_D, mat_W, mat_U, noArray(), SVD::FULL_UV);
         mat_U *= mat_U.t();
         ASSERT_LT(cvtest::norm(mat_U, Mat::eye(2, 2, type), NORM_INF), 1e-5);
+    }
+}
+
+
+TEST(Core_SVD, dispatched_reconstruction)
+{
+    const int sizes[][2] = { {50, 7}, {7, 50}, {33, 5}, {5, 33}, {37, 37}, {17, 3} };
+    const int nsizes = (int)(sizeof(sizes)/sizeof(sizes[0]));
+    RNG& rng = theRNG();
+
+    for( int t = 0; t < 2; t++ )
+    {
+        int type = t == 0 ? CV_32F : CV_64F;
+        double tol = t == 0 ? 1e-4 : 1e-10;
+
+        for( int s = 0; s < nsizes; s++ )
+        {
+            int rows = sizes[s][0], cols = sizes[s][1];
+            int k = std::min(rows, cols);
+            SCOPED_TRACE(cv::format("type=%d rows=%d cols=%d", type, rows, cols));
+
+            Mat A(rows, cols, type);
+            rng.fill(A, RNG::UNIFORM, -1, 1);
+
+            Mat W, U, Vt;
+            SVD::compute(A, W, U, Vt);
+
+            ASSERT_EQ(W.rows, k);
+            ASSERT_EQ(W.cols, 1);
+            ASSERT_EQ(U.rows, rows);
+            ASSERT_EQ(U.cols, k);
+            ASSERT_EQ(Vt.rows, k);
+            ASSERT_EQ(Vt.cols, cols);
+            ASSERT_EQ(W.type(), type);
+
+            // Singular values must be non-negative and sorted in descending order.
+            Mat W64;
+            W.convertTo(W64, CV_64F);
+            for( int i = 0; i < k; i++ )
+            {
+                ASSERT_GE(W64.at<double>(i), 0.);
+                if( i > 0 )
+                {
+                    ASSERT_GE(W64.at<double>(i-1), W64.at<double>(i));
+                }
+            }
+
+            // A == U * diag(W) * Vt
+            Mat recon = U * Mat::diag(W) * Vt;
+            EXPECT_LE(cvtest::norm(A, recon, NORM_INF | NORM_RELATIVE), tol);
+
+            // U and Vt have orthonormal rows/columns.
+            EXPECT_LE(cvtest::norm(U.t() * U, Mat::eye(k, k, type), NORM_INF), tol);
+            EXPECT_LE(cvtest::norm(Vt * Vt.t(), Mat::eye(k, k, type), NORM_INF), tol);
+
+            // Single-precision singular values must agree with a double-precision reference.
+            if( type == CV_32F )
+            {
+                Mat Ad, Wd;
+                A.convertTo(Ad, CV_64F);
+                SVD::compute(Ad, Wd);
+                EXPECT_LE(cvtest::norm(Wd, W64, NORM_INF | NORM_RELATIVE), 1e-4);
+            }
+        }
     }
 }
 
@@ -3483,6 +3581,34 @@ TEST(Mat, ScalarMul) {
     ASSERT_EQ(cv_mat_mul.cols, 1);
     ASSERT_EQ(cv_mat_mul.type(), CV_32FC3);
     ASSERT_EQ(cv_mat_mul.at<cv::Vec3f>(0, 0), cv::Vec3f(2, 6, 12));
+}
+
+// A negative size used to be accepted by Mat::create and by the Mat constructor that takes an array of sizes.
+// The matrix then had no memory behind it, and the first function that wrote into it crashed.
+TEST(Core_Mat, create_negative_size)
+{
+    const int sizes[][2] = { {-1, 4}, {4, -1}, {-3, -3} };
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
+    {
+        SCOPED_TRACE(cv::format("sizes %d x %d", sizes[i][0], sizes[i][1]));
+        Mat m;
+        EXPECT_THROW(m.create(2, sizes[i], CV_8UC1), cv::Exception);
+        EXPECT_THROW(Mat tmp(2, sizes[i], CV_8UC1), cv::Exception);
+        const int size1d[] = { std::min(sizes[i][0], sizes[i][1]) };   // the negative one
+        EXPECT_THROW(m.create(1, size1d, CV_32FC1), cv::Exception);
+    }
+
+    // valid sizes still work, also after a failed call
+    Mat m;
+    const int sizeOk[] = { 3, 4 };
+    EXPECT_NO_THROW(m.create(2, sizeOk, CV_8UC1));
+    EXPECT_EQ(3, m.rows);
+    EXPECT_EQ(4, m.cols);
+
+    // a size of zero is still allowed
+    const int sizeZero[] = { 0, 4 };
+    EXPECT_NO_THROW(m.create(2, sizeZero, CV_8UC1));
+    EXPECT_TRUE(m.empty());
 }
 
 }} // namespace

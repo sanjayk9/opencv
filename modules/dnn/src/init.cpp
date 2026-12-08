@@ -149,6 +149,7 @@ void initializeLayerFactory()
     CV_DNN_REGISTER_LAYER_CLASS(BitShift,       BitShiftLayer);
     CV_DNN_REGISTER_LAYER_CLASS(TensorScatter,  TensorScatterLayer);
     CV_DNN_REGISTER_LAYER_CLASS(GridSample,     GridSampleLayer);
+    CV_DNN_REGISTER_LAYER_CLASS(DeformConv,     DeformConvLayer);
     CV_DNN_REGISTER_LAYER_CLASS(Reduce2,        Reduce2Layer);
     CV_DNN_REGISTER_LAYER_CLASS(NegativeLogLikelihoodLoss, NegativeLogLikelihoodLossLayer);
     CV_DNN_REGISTER_LAYER_CLASS(SoftmaxCrossEntropyLoss, SoftmaxCrossEntropyLossLayer);
@@ -230,6 +231,7 @@ void initializeLayerFactory()
     CV_DNN_REGISTER_LAYER_CLASS(Reciprocal,     ReciprocalLayer);
     CV_DNN_REGISTER_LAYER_CLASS(Gather,         GatherLayer);
     CV_DNN_REGISTER_LAYER_CLASS(Gather2,        Gather2Layer);
+    CV_DNN_REGISTER_LAYER_CLASS(GatherBlockQuantized, GatherBlockQuantizedLayer);
     CV_DNN_REGISTER_LAYER_CLASS(GatherElements, GatherElementsLayer);
     CV_DNN_REGISTER_LAYER_CLASS(LayerNormalization, LayerNormLayer);
     CV_DNN_REGISTER_LAYER_CLASS(RMSNormalization, RMSNormLayer);
