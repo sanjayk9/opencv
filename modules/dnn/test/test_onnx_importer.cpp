@@ -29,6 +29,26 @@ static std::string _tf(TString filename, bool required = true)
     return findDataFile(std::string("dnn/onnx/") + filename, required);
 }
 
+TEST(Test_ONNX_importer, lpNormalizationSmallAndZeroSlices)
+{
+    const MatShape dims({2, 2, 3});
+    float data[] = {3.e-6f, 0, 0, 0, 0, 0, 4.e-6f, 0, 0, 0, 0, 0};
+    Mat input(dims, CV_32F, data);
+    for (bool l2 : {false, true})
+    {
+        const std::string name = l2 ? "test_l2normalization_axis_0" : "test_l1normalization_axis_last";
+        Net net = readNetFromONNX(_tf("conformance/node/" + name + "/model.onnx"), ENGINE_OPENCV);
+        net.setInput(input);
+        Mat output = net.forward();
+        Mat expected(dims, CV_32F, Scalar(0));
+        expected.ptr<float>()[0] = l2 ? 0.6f : 1.f;
+        expected.ptr<float>()[6] = l2 ? 0.8f : 1.f;
+        ASSERT_EQ(output.shape(), expected.shape());
+        ASSERT_TRUE(checkRange(output));
+        EXPECT_LT(cvtest::norm(output, expected, NORM_INF), 1e-6);
+    }
+}
+
 static Mat sdpaReference(const Mat& Q, const Mat& KT, const Mat& V, float scale)
 {
     CV_Assert(Q.dims == 4 && KT.dims == 4 && V.dims == 4);
@@ -1077,6 +1097,75 @@ TEST_P(Test_ONNX_layers, RangeFloat)
 {
     testONNXModels("range_float");
     testONNXModels("range_float_negative");
+}
+
+// MelWeightMatrix cases with fractional filter slopes, which test_melweightmatrix doesn't have.
+TEST_P(Test_ONNX_layers, MelWeightMatrix)
+{
+    if (backend != DNN_BACKEND_OPENCV || target != DNN_TARGET_CPU)
+        throw SkipTestException("Only CPU is supported");
+    // The five scalar inputs come from .npy files, where scalars load as 1-element blobs,
+    // so the input shape check is skipped.
+    testONNXModels("melweightmatrix_slopes", npy, 0, 0, false, false, 5, false);
+    testONNXModels("melweightmatrix_upper_above_nyquist", npy, 0, 0, false, false, 5, false);
+    testONNXModels("melweightmatrix_int32", npy, 0, 0, false, false, 5, false);
+    // All inputs are constants, so the layer is folded into a constant when the model is loaded.
+    testONNXModels("melweightmatrix_const", npy, 0, 0, false, false);
+}
+
+// Invalid edges and filters that do not fit into the output raise an error instead of
+// writing out of range; upper_edge_hertz above sample_rate / 2 is valid.
+TEST(Test_ONNX_MelWeightMatrix, EdgeHertz)
+{
+    // runtime inputs: int32 counts and float edges
+    Net net = readNetFromONNX(findDataFile("dnn/onnx/models/melweightmatrix_slopes.onnx"));
+    net.setPreferableBackend(DNN_BACKEND_OPENCV);
+    net.setPreferableTarget(DNN_TARGET_CPU);
+    auto run = [&](float lower, float upper) {
+        const std::vector<int> scalar = {1};
+        net.setInput(Mat(scalar, CV_32S, Scalar(4)), "num_mel_bins");
+        net.setInput(Mat(scalar, CV_32S, Scalar(32)), "dft_length");
+        net.setInput(Mat(scalar, CV_32S, Scalar(16000)), "sample_rate");
+        net.setInput(Mat(scalar, CV_32F, Scalar(lower)), "lower_edge_hertz");
+        net.setInput(Mat(scalar, CV_32F, Scalar(upper)), "upper_edge_hertz");
+        return net.forward();
+    };
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+
+    // above sample_rate / 2, and the last bin is 17 = dft_length / 2 + 1
+    Mat out;
+    EXPECT_NO_THROW(out = run(0.f, 14200.f));
+    EXPECT_EQ(shape(out), MatShape({17, 4}));
+
+    EXPECT_ANY_THROW(run(0.f, 1e6f));       // the filters do not fit into 17 bins
+    EXPECT_ANY_THROW(run(-1.f, 4000.f));    // negative lower edge
+    EXPECT_ANY_THROW(run(5000.f, 4000.f));  // lower > upper
+    EXPECT_ANY_THROW(run(0.f, inf));
+    EXPECT_ANY_THROW(run(0.f, nan));
+    EXPECT_ANY_THROW(run(nan, 4000.f));
+}
+
+// output_datatype takes ONNX TensorProto codes: 16 is BFLOAT16, while 14 (COMPLEX64) and other
+// non-numeric codes are rejected.
+TEST(Test_ONNX_MelWeightMatrix, OutputDatatype)
+{
+    // the importer converts output_datatype to an OpenCV type, the layer accepts the numeric ones
+    for (int type : {CV_32F, CV_64F, CV_16F, CV_16BF, CV_8U, CV_8S, CV_16U, CV_16S, CV_32U, CV_32S, CV_64U, CV_64S})
+    {
+        LayerParams lp;
+        lp.set("output_datatype", type);
+        Ptr<Layer> layer;
+        EXPECT_NO_THROW(layer = LayerFactory::createLayerInstance("MelWeightMatrix", lp)) << "output_datatype = " << type;
+        EXPECT_FALSE(layer.empty()) << "output_datatype = " << type;
+    }
+    // unknown, bool, complex64, complex128 and float8
+    for (int type : {-1, (int)CV_Bool, (int)CV_32FC2, (int)CV_64FC2, (int)CV_8F_E4M3FN})
+    {
+        LayerParams lp;
+        lp.set("output_datatype", type);
+        EXPECT_ANY_THROW(LayerFactory::createLayerInstance("MelWeightMatrix", lp)) << "output_datatype = " << type;
+    }
 }
 
 TEST_P(Test_ONNX_layers, RangeInt32)
